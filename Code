@@ -1,0 +1,145 @@
+import numpy as np
+import streamlit as st
+from streamlit import runtime
+
+
+# ================= PART A: CNN IMAGE CLASSIFICATION =================
+def run_cnn():
+    import matplotlib.pyplot as plt
+    from tensorflow import keras
+    from tensorflow.keras import layers
+
+    keras.utils.set_random_seed(42)  # makes results more repeatable
+
+    # 1. Load and understand the data
+    (x_train, y_train), (x_test, y_test) = keras.datasets.mnist.load_data()
+    print("Train shape:", x_train.shape, "Test shape:", x_test.shape)
+    print("Classes:", np.unique(y_train))
+    show_images(plt, x_train[:10], [f"Label {y}" for y in y_train[:10]],
+                "sample_images.png")
+
+    # 2. Preprocess: scale pixels to 0-1, add channel axis, one-hot labels
+    x_train = x_train.astype("float32")[..., np.newaxis] / 255.0
+    x_test = x_test.astype("float32")[..., np.newaxis] / 255.0
+    y_train_cat = keras.utils.to_categorical(y_train, 10)
+    y_test_cat = keras.utils.to_categorical(y_test, 10)
+
+    # 3. Build the CNN
+    model = keras.Sequential([
+        keras.Input(shape=(28, 28, 1)),
+        layers.Conv2D(32, 3, activation="relu"),   # learns edges
+        layers.MaxPooling2D(2),                    # shrinks feature maps
+        layers.Conv2D(64, 3, activation="relu"),   # learns shapes
+        layers.MaxPooling2D(2),
+        layers.Flatten(),
+        layers.Dropout(0.3),                       # reduces overfitting
+        layers.Dense(128, activation="relu"),
+        layers.Dense(10, activation="softmax"),    # one probability per digit
+    ])
+    model.summary()
+    model.compile(optimizer="adam", loss="categorical_crossentropy",
+                  metrics=["accuracy"])
+
+    # 4. Train, keeping 10% of training data for validation
+    history = model.fit(x_train, y_train_cat, epochs=8, batch_size=128,
+                        validation_split=0.1, verbose=2)
+
+    for metric in ("accuracy", "loss"):
+        plt.figure(figsize=(6, 3.5))
+        epochs = range(1, len(history.history[metric]) + 1)
+        plt.plot(epochs, history.history[metric], label="Training")
+        plt.plot(epochs, history.history["val_" + metric], label="Validation")
+        plt.xlabel("Epoch")
+        plt.ylabel(metric.title())
+        plt.legend()
+        plt.tight_layout()
+        plt.savefig(f"{metric}.png", dpi=150)
+        plt.close()
+
+    # 5. Evaluate on unseen test data
+    loss, acc = model.evaluate(x_test, y_test_cat, verbose=0)
+    print(f"Test accuracy: {acc:.4f}  Test loss: {loss:.4f}")
+
+    # 6. Show correct and incorrect predictions
+    pred = model.predict(x_test, verbose=0).argmax(axis=1)
+    for name, idx in (("correct", np.where(pred == y_test)[0]),
+                      ("incorrect", np.where(pred != y_test)[0])):
+        idx = idx[:10]
+        titles = [f"A:{y_test[i]}  P:{pred[i]}" for i in idx]
+        print(name, titles)
+        show_images(plt, x_test[idx], titles, f"{name}.png")
+    print("Wrong predictions:", int((pred != y_test).sum()), "of", len(y_test))
+
+
+def show_images(plt, images, titles, filename):
+    """Save up to 10 images in a 2 x 5 grid."""
+    fig, axes = plt.subplots(2, 5, figsize=(8, 3.6))
+    for ax in axes.flat:
+        ax.axis("off")
+    for ax, image, title in zip(axes.flat, images, titles):
+        ax.imshow(image.squeeze(), cmap="gray")
+        ax.set_title(title, fontsize=10)
+    fig.tight_layout()
+    fig.savefig(filename, dpi=150)
+    plt.close(fig)
+
+
+# ================= PART B: STREAMLIT APP =================
+def get_grade(percentage):
+    for cutoff, grade in ((90, "A+"), (80, "A"), (70, "B"),
+                          (60, "C"), (40, "D")):
+        if percentage >= cutoff:
+            return grade
+    return "F"
+
+
+def run_app():
+    st.title("Student Marks Calculator")
+    st.write("Enter your name and marks (0-100) for each subject, "
+             "then press **Calculate**. Pass mark is 40 in every subject.")
+    name = st.text_input("Student name")
+    subjects = ["Maths", "Science", "English", "Computer", "Social Studies"]
+    # Text boxes let us check invalid input ourselves
+    entries = {s: st.text_input(f"{s} marks") for s in subjects}
+
+    if not st.button("Calculate"):
+        return
+
+    errors, marks = [], {}
+    if not name.strip():
+        errors.append("Please enter the student name.")
+    for subject, text in entries.items():
+        try:
+            value = float(text)
+            if not 0 <= value <= 100:
+                raise ValueError
+            marks[subject] = value
+        except ValueError:
+            errors.append(f"{subject}: enter a number from 0 to 100.")
+    if errors:
+        for message in errors:
+            st.error(message)
+        return
+
+    total = sum(marks.values())
+    percentage = total / len(marks)
+    failed = [s for s, m in marks.items() if m < 40]
+    grade = "F" if failed else get_grade(percentage)
+
+    st.subheader(f"Result for {name.strip()}")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total", f"{total:g} / {len(marks) * 100}")
+    c2.metric("Percentage", f"{percentage:.2f}%")
+    c3.metric("Grade", grade)
+    if failed:
+        st.warning("Needs improvement in: " + ", ".join(failed))
+    else:
+        st.success("Passed in all subjects.")
+    st.bar_chart(marks)
+
+
+if __name__ == "__main__":
+    if runtime.exists():   # started with "streamlit run"
+        run_app()
+    else:                  # started with "python"
+        run_cnn()
